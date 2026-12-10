@@ -36,9 +36,7 @@ public sealed class PostgresPlanProvider : IQueryPlanProvider
 
         try
         {
-            await using var explain = CommandCloner.CloneWithText(command, "EXPLAIN (FORMAT JSON) " + command.CommandText);
-
-            var raw = (await explain.ExecuteScalarAsync(cancellationToken))?.ToString();
+            var raw = (await ExecuteExplainAsync(command, "EXPLAIN (FORMAT JSON) " + command.CommandText, cancellationToken))?.ToString();
             if (raw is null)
             {
                 return null;
@@ -55,5 +53,38 @@ public sealed class PostgresPlanProvider : IQueryPlanProvider
                 await connection.CloseAsync();
             }
         }
+    }
+
+    /// <summary>
+    /// Runs the EXPLAIN text on the command's transaction. Inside a transaction, a failed statement aborts the
+    /// whole transaction on PostgreSQL, so the call is wrapped in a savepoint that is rolled back on any exception.
+    /// </summary>
+    private static async Task<object?> ExecuteExplainAsync(DbCommand command, string explainText, CancellationToken cancellationToken)
+    {
+        await using var explain = CommandCloner.CloneWithText(command, explainText);
+
+        var transaction = command.Transaction;
+        if (transaction is null)
+        {
+            return await explain.ExecuteScalarAsync(cancellationToken);
+        }
+
+        var savepoint = "query_explain_" + Guid.NewGuid().ToString("N");
+        await transaction.SaveAsync(savepoint, cancellationToken);
+
+        object? result;
+        try
+        {
+            result = await explain.ExecuteScalarAsync(cancellationToken);
+        }
+        catch
+        {
+            // CancellationToken.None: a timed-out EXPLAIN must still restore the user's transaction.
+            await transaction.RollbackAsync(savepoint, CancellationToken.None);
+            throw;
+        }
+
+        await transaction.ReleaseAsync(savepoint, cancellationToken);
+        return result;
     }
 }
