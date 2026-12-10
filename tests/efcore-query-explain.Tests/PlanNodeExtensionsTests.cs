@@ -73,6 +73,60 @@ public class PlanNodeExtensionsTests
         Assert.False(result);
     }
 
+    [Theory]
+    [InlineData("CTE Scan")]
+    [InlineData("Subquery Scan")]
+    [InlineData("Function Scan")]
+    [InlineData("Values Scan")]
+    [InlineData("WorkTable Scan")]
+    public void IsScan_NonRelationScan_ReturnsFalse(string operation)
+    {
+        // Arrange
+        var node = Node(operation, table: null, index: null, rows: 5000);
+
+        // Act
+        var result = node.IsScan();
+
+        // Assert
+        Assert.False(result);
+    }
+
+    [Fact]
+    public void IsScan_BitmapHeapScanOverBitmapIndexScan_ReturnsFalse()
+    {
+        // Arrange
+        var node = Node(
+            "Bitmap Heap Scan",
+            table: "Orders",
+            index: null,
+            rows: 5000,
+            children: new[] { Node("Bitmap Index Scan", table: null, index: "IX_Orders_CustomerId", rows: 5000) });
+
+        // Act
+        var result = node.IsScan();
+
+        // Assert
+        Assert.False(result);
+    }
+
+    [Fact]
+    public void IsScan_BitmapHeapScanWithoutIndexedDescendant_ReturnsTrue()
+    {
+        // Arrange
+        var node = Node(
+            "Bitmap Heap Scan",
+            table: "Orders",
+            index: null,
+            rows: 5000,
+            children: new[] { Node("Seq Scan", table: "Orders", index: null, rows: 5000) });
+
+        // Act
+        var result = node.IsScan();
+
+        // Assert
+        Assert.True(result);
+    }
+
     [Fact]
     public void IsScan_HashJoin_ReturnsFalse()
     {

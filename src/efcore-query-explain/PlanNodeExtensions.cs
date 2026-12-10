@@ -17,6 +17,17 @@ public static class PlanNodeExtensions
         "SCAN",
     };
 
+    // Scans over a non-relation source (CTE, subquery, function, VALUES list, recursive work table).
+    // They report no relation name, so they are never table scans.
+    private static readonly HashSet<string> NonRelationScanOperations = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CTE Scan",
+        "Subquery Scan",
+        "Function Scan",
+        "Values Scan",
+        "WorkTable Scan",
+    };
+
     /// <summary>
     /// Yields each node depth-first, followed by its descendants.
     /// </summary>
@@ -47,12 +58,29 @@ public static class PlanNodeExtensions
     /// </summary>
     /// <param name="node">The node to test.</param>
     /// <returns>
-    /// <c>true</c> when the operation is a known full-scan operation, or when it contains <c>Scan</c>
-    /// and no index is used.
+    /// <c>true</c> when the operation is a known full-scan operation, or when it contains <c>Scan</c>,
+    /// names no index itself, and is not a non-relation scan (<c>CTE Scan</c>, <c>Subquery Scan</c>,
+    /// <c>Function Scan</c>, <c>Values Scan</c>, <c>WorkTable Scan</c>). A <c>Bitmap Heap Scan</c> with any
+    /// index-using descendant (its <c>Bitmap Index Scan</c> child, possibly under a <c>BitmapOr</c>/<c>BitmapAnd</c>)
+    /// is not a scan: PostgreSQL reports the index on the child, not on the heap-scan node.
     /// </returns>
-    public static bool IsScan(this PlanNode node) =>
-        ScanOperations.Contains(node.Operation) ||
-        (node.Index is null && node.Operation.Contains("Scan", StringComparison.OrdinalIgnoreCase));
+    public static bool IsScan(this PlanNode node)
+    {
+        if (ScanOperations.Contains(node.Operation))
+        {
+            return true;
+        }
+
+        if (node.Index is not null ||
+            !node.Operation.Contains("Scan", StringComparison.OrdinalIgnoreCase) ||
+            NonRelationScanOperations.Contains(node.Operation))
+        {
+            return false;
+        }
+
+        return !(node.Operation.Equals("Bitmap Heap Scan", StringComparison.OrdinalIgnoreCase) &&
+                 node.Children.Flatten().Any(child => child.Index is not null));
+    }
 
     /// <summary>
     /// Yields every scan node of <paramref name="plan"/>.

@@ -114,6 +114,40 @@ public class PostgresPlanParserTests
         ]
         """;
 
+    private const string BitmapHeapScanPlan = """
+        [
+          {
+            "Plan": {
+              "Node Type": "Bitmap Heap Scan",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Relation Name": "Orders",
+              "Schema": "public",
+              "Alias": "o",
+              "Startup Cost": 12.59,
+              "Total Cost": 412.73,
+              "Plan Rows": 5000,
+              "Plan Width": 48,
+              "Recheck Cond": "(\"CustomerId\" = 42)",
+              "Plans": [
+                {
+                  "Node Type": "Bitmap Index Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Index Name": "IX_Orders_CustomerId",
+                  "Startup Cost": 0.00,
+                  "Total Cost": 11.34,
+                  "Plan Rows": 5000,
+                  "Plan Width": 0,
+                  "Index Cond": "(\"CustomerId\" = 42)"
+                }
+              ]
+            }
+          }
+        ]
+        """;
+
     private const string PlanWithoutPlanKey = """
         [
           {
@@ -269,5 +303,44 @@ public class PostgresPlanParserTests
         Assert.Equal("Index Only Scan", customersScan.Operation);
         Assert.Equal("Customers", customersScan.Table);
         Assert.Equal("PK_Customers", customersScan.Index);
+    }
+
+    [Fact]
+    public void Parse_BitmapHeapScan_IndexIsOnBitmapIndexScanChild()
+    {
+        // Arrange
+        var json = BitmapHeapScanPlan;
+
+        // Act
+        var root = PostgresPlanParser.Parse(json).Single();
+
+        // Assert
+        Assert.Equal("Bitmap Heap Scan", root.Operation);
+        Assert.Equal("Orders", root.Table);
+        Assert.Null(root.Index);
+
+        var indexScan = Assert.Single(root.Children);
+        Assert.Equal("Bitmap Index Scan", indexScan.Operation);
+        Assert.Equal("IX_Orders_CustomerId", indexScan.Index);
+    }
+
+    [Fact]
+    public void Analyze_BitmapHeapScanOverBitmapIndexScan_SequentialScanAnalyzerReportsNothing()
+    {
+        // Arrange
+        var nodes = PostgresPlanParser.Parse(BitmapHeapScanPlan);
+        var plan = new QueryPlan(
+            CommandText: """SELECT * FROM "Orders" AS o WHERE o."CustomerId" = 42""",
+            Provider: "Npgsql",
+            RawPlan: BitmapHeapScanPlan,
+            Nodes: nodes,
+            CapturedAt: DateTimeOffset.UnixEpoch);
+        var analyzer = new SequentialScanAnalyzer();
+
+        // Act
+        var findings = analyzer.Analyze(plan, new QueryExplainOptions { ScanRowThreshold = 1000 });
+
+        // Assert
+        Assert.Empty(findings);
     }
 }
