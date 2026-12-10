@@ -71,14 +71,14 @@ public interface INPlusOneDetector
     /// <summary>
     /// Records an execution of <paramref name="commandText"/> for the context identified by <paramref name="contextId"/>.
     /// </summary>
-    /// <param name="contextId">The <c>DbContextId</c> of the executing context.</param>
+    /// <param name="contextId">The tracking key of the executing context lease; the interceptor derives it per <c>DbContextId.Lease</c>.</param>
     /// <param name="commandText">The parameterized SQL text.</param>
     /// <param name="options">The active options.</param>
     /// <returns>A finding if the threshold was just crossed for this query shape; otherwise <c>null</c>.</returns>
     QueryFinding? Record(Guid contextId, string commandText, QueryExplainOptions options);
 
     /// <summary>
-    /// Clears all tracked state for <paramref name="contextId"/>. Called when the context is disposed.
+    /// Clears all tracked state for <paramref name="contextId"/>. Called when the tracked lease ends (the context was collected or re-leased).
     /// </summary>
     /// <param name="contextId">The <c>DbContextId</c> to forget.</param>
     void Reset(Guid contextId);

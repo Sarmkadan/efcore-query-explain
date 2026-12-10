@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
@@ -25,6 +26,7 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
     private readonly IReadOnlyList<IQueryAnalyzer> _analyzers;
     private readonly INPlusOneDetector _nPlusOneDetector;
     private readonly ILogger<QueryExplainInterceptor> _logger;
+    private readonly ConditionalWeakTable<DbContext, NPlusOneLease> _nPlusOneLeases = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="QueryExplainInterceptor"/> class.
@@ -130,7 +132,7 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
 
         if (_options.DetectNPlusOne && eventData.Context != null)
         {
-            var nPlusOne = _nPlusOneDetector.Record(eventData.Context.ContextId.InstanceId, command.CommandText, _options);
+            var nPlusOne = _nPlusOneDetector.Record(GetNPlusOneKey(eventData.Context), command.CommandText, _options);
             if (nPlusOne != null)
             {
                 findings.Add(nPlusOne);
@@ -205,6 +207,25 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
     }
 
     /// <summary>
+    /// Returns the N+1 tracking key for the current lease of <paramref name="context"/>. A pooled context keeps its
+    /// <c>InstanceId</c> across leases, so the key is tied to the <c>Lease</c> as well; a new lease starts from zero.
+    /// </summary>
+    /// <param name="context">The context executing the command.</param>
+    private Guid GetNPlusOneKey(DbContext context)
+    {
+        var lease = context.ContextId.Lease;
+        if (_nPlusOneLeases.TryGetValue(context, out var current) && current.Lease == lease)
+        {
+            return current.Key;
+        }
+
+        var next = new NPlusOneLease(_nPlusOneDetector, lease);
+        _nPlusOneLeases.AddOrUpdate(context, next);
+        current?.Release();
+        return next.Key;
+    }
+
+    /// <summary>
     /// Logs <paramref name="finding"/> and raises <see cref="FindingReported"/>.
     /// </summary>
     /// <param name="finding">The finding to publish.</param>
@@ -260,6 +281,53 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "FindingReported subscriber threw for {Kind}", finding.Kind);
+        }
+    }
+
+    /// <summary>
+    /// Owns the N+1 state for one lease of a <c>DbContext</c>. It is attached to the context through a
+    /// <see cref="ConditionalWeakTable{TKey, TValue}"/>, so it becomes unreachable when the context is collected;
+    /// the finalizer then drops the detector state. <see cref="Release"/> does the same when a pooled context is
+    /// leased again.
+    /// </summary>
+    private sealed class NPlusOneLease
+    {
+        private readonly INPlusOneDetector _detector;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="NPlusOneLease"/> class with a fresh key.
+        /// </summary>
+        /// <param name="detector">The detector whose state is released with this lease.</param>
+        /// <param name="lease">The <c>DbContextId.Lease</c> this instance represents.</param>
+        public NPlusOneLease(INPlusOneDetector detector, int lease)
+        {
+            _detector = detector;
+            Lease = lease;
+            Key = Guid.NewGuid();
+        }
+
+        /// <summary>
+        /// Gets the detector key that identifies this lease.
+        /// </summary>
+        public Guid Key { get; }
+
+        /// <summary>
+        /// Gets the <c>DbContextId.Lease</c> this instance was created for.
+        /// </summary>
+        public int Lease { get; }
+
+        /// <summary>
+        /// Clears the detector state for this lease and suppresses the finalizer. Safe to call once.
+        /// </summary>
+        public void Release()
+        {
+            _detector.Reset(Key);
+            GC.SuppressFinalize(this);
+        }
+
+        ~NPlusOneLease()
+        {
+            _detector.Reset(Key);
         }
     }
 }

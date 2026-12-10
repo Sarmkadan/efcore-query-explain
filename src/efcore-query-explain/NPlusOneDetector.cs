@@ -50,6 +50,11 @@ public sealed class NPlusOneDetector : INPlusOneDetector
         _countsByContext.TryRemove(contextId, out _);
     }
 
+    /// <summary>
+    /// Gets the number of contexts that currently have tracked state. Used by tests.
+    /// </summary>
+    internal int TrackedContextCount => _countsByContext.Count;
+
     private static string Normalize(string commandText) =>
         WhitespaceRun.Replace(commandText.Trim(), " ");
 }
