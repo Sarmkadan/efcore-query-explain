@@ -99,6 +99,51 @@ public class QueryExplainInterceptorTests
     }
 
     [Fact]
+    public void ToList_AnalyzerThrows_StillReportsOtherAnalyzersFinding()
+    {
+        // Arrange
+        using var connection = OpenConnection();
+        var interceptor = new QueryExplainInterceptor(
+            new QueryExplainOptions { ScanRowThreshold = 0 },
+            [new ScanPlanProvider(rows: 5000)],
+            [new ThrowingAnalyzer(), new SequentialScanAnalyzer()],
+            new NPlusOneDetector(),
+            NullLogger<QueryExplainInterceptor>.Instance);
+        var findings = CaptureFindings(interceptor);
+        using var ctx = CreateContext(connection, interceptor);
+        Seed(ctx);
+
+        // Act
+        ctx.Orders.Where(o => o.CustomerId == 1).ToList();
+
+        // Assert
+        var finding = Assert.Single(findings);
+        Assert.Equal(FindingKind.MissingIndex, finding.Kind);
+    }
+
+    [Fact]
+    public void ToList_PlanProviderThrowsInvalidOperation_StillReportsNPlusOneFinding()
+    {
+        // Arrange
+        using var connection = OpenConnection();
+        var interceptor = CreateInterceptor(
+            o => o.NPlusOneThreshold = 3,
+            new ThrowingPlanProvider());
+        var findings = CaptureFindings(interceptor);
+        using var ctx = CreateContext(connection, interceptor);
+        Seed(ctx);
+
+        // Act
+        foreach (var customerId in new[] { 1, 2, 3 })
+        {
+            ctx.Orders.Where(o => o.CustomerId == customerId).ToList();
+        }
+
+        // Assert
+        Assert.Single(findings, f => f.Kind == FindingKind.NPlusOne);
+    }
+
+    [Fact]
     public void ToList_ScanOverThreshold_RaisesMissingIndexFinding()
     {
         // Arrange
@@ -235,6 +280,15 @@ public class QueryExplainInterceptorTests
             Plans.Add(plan);
             return Array.Empty<QueryFinding>();
         }
+    }
+
+    /// <summary>
+    /// Fails on every plan, as a buggy custom analyzer would.
+    /// </summary>
+    private sealed class ThrowingAnalyzer : IQueryAnalyzer
+    {
+        public IReadOnlyList<QueryFinding> Analyze(QueryPlan plan, QueryExplainOptions options) =>
+            throw new InvalidOperationException("Analyzer is broken");
     }
 
     /// <summary>

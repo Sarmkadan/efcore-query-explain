@@ -102,6 +102,10 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
         {
             await AnalyzeCommandAsync(command, eventData, cancellationToken).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Query analysis failed");
@@ -154,6 +158,10 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
                 {
                     plan = await planProvider.ExplainAsync(command, explainCts.Token);
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
                 catch (OperationCanceledException)
                 {
                     _logger.LogDebug("EXPLAIN timed out after {Timeout}", _options.ExplainTimeout);
@@ -162,12 +170,23 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
                 {
                     _logger.LogDebug(ex, "EXPLAIN failed for provider {Provider}", providerName);
                 }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "EXPLAIN failed unexpectedly for provider {Provider}", providerName);
+                }
 
                 if (plan != null)
                 {
                     foreach (var analyzer in _analyzers)
                     {
-                        findings.AddRange(analyzer.Analyze(plan, _options));
+                        try
+                        {
+                            findings.AddRange(analyzer.Analyze(plan, _options));
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(LogEvents.AnalysisFailed, ex, "Analyzer {Analyzer} failed", analyzer.GetType().Name);
+                        }
                     }
                 }
             }
