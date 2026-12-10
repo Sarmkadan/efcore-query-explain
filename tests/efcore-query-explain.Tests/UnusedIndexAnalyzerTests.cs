@@ -86,6 +86,40 @@ public class UnusedIndexAnalyzerTests
     }
 
     [Fact]
+    public void Analyze_LowerOnColumnWithClusteredIndexScanNamingPrimaryKey_ReturnsSingleFinding()
+    {
+        // Arrange
+        var analyzer = new UnusedIndexAnalyzer();
+        var plan = CreatePlan(
+            """SELECT * FROM [Customers] AS [c] WHERE LOWER([c].[Name]) = @p0""",
+            Node("Clustered Index Scan", "Customers", "PK_Customers"));
+
+        // Act
+        var findings = analyzer.Analyze(plan, new QueryExplainOptions());
+
+        // Assert
+        var finding = Assert.Single(findings);
+        Assert.Equal(FindingKind.UnusedIndex, finding.Kind);
+        Assert.Contains("Name", finding.Message);
+    }
+
+    [Fact]
+    public void Analyze_LowerOnColumnWithClusteredIndexSeek_ReturnsNothing()
+    {
+        // Arrange
+        var analyzer = new UnusedIndexAnalyzer();
+        var plan = CreatePlan(
+            """SELECT * FROM [Customers] AS [c] WHERE LOWER([c].[Name]) = @p0""",
+            Node("Clustered Index Seek", "Customers", "PK_Customers"));
+
+        // Act
+        var findings = analyzer.Analyze(plan, new QueryExplainOptions());
+
+        // Assert
+        Assert.Empty(findings);
+    }
+
+    [Fact]
     public void Analyze_TwoDifferentWrappedColumns_ReturnsTwoFindings()
     {
         // Arrange

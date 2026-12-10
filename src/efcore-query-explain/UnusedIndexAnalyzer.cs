@@ -4,8 +4,8 @@ namespace EfCore.QueryExplain;
 
 /// <summary>
 /// <see cref="IQueryAnalyzer"/> that reports filters which wrap a column in a function, cast or leading-wildcard
-/// <c>LIKE</c>, so an existing index on that column cannot be used, and only when the plan still contains an
-/// unindexed scan.
+/// <c>LIKE</c>, so an existing index on that column cannot be used, and only when the plan still contains a
+/// scan (including a full scan that names an index, such as a clustered index scan).
 /// </summary>
 public sealed class UnusedIndexAnalyzer : IQueryAnalyzer
 {
@@ -50,7 +50,7 @@ public sealed class UnusedIndexAnalyzer : IQueryAnalyzer
         }
 
         var where = WhereClause.Match(plan.CommandText);
-        if (!where.Success || !plan.Scans().Any(node => node.Index is null))
+        if (!where.Success || !plan.Scans().Any())
         {
             return [];
         }
