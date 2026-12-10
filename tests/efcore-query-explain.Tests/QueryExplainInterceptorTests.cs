@@ -119,6 +119,29 @@ public class QueryExplainInterceptorTests
         Assert.Contains("\"Orders\"", finding.Message);
     }
 
+    [Fact]
+    public void ToList_TaggedQuery_CapturesPlan()
+    {
+        // Arrange
+        using var connection = OpenConnection();
+        var analyzer = new PlanRecordingAnalyzer();
+        var interceptor = new QueryExplainInterceptor(
+            new QueryExplainOptions(),
+            [new SqlitePlanProvider()],
+            [analyzer],
+            new NPlusOneDetector(),
+            NullLogger<QueryExplainInterceptor>.Instance);
+        using var ctx = CreateContext(connection, interceptor);
+        Seed(ctx);
+
+        // Act
+        ctx.Customers.TagWith("load customer").Where(c => c.Id == 1).ToList();
+
+        // Assert
+        var plan = Assert.Single(analyzer.Plans, p => p.CommandText.Contains("load customer"));
+        Assert.NotEmpty(plan.Nodes);
+    }
+
     /// <summary>
     /// Builds the interceptor from the same <see cref="QueryExplainOptions"/> that <c>UseQueryExplain(configure)</c>
     /// would use, so the tests can subscribe to <see cref="QueryExplainInterceptor.FindingReported"/>.
@@ -198,6 +221,20 @@ public class QueryExplainInterceptorTests
         public int CustomerId { get; set; }
 
         public decimal Total { get; set; }
+    }
+
+    /// <summary>
+    /// Records every plan it is given and reports no findings.
+    /// </summary>
+    private sealed class PlanRecordingAnalyzer : IQueryAnalyzer
+    {
+        public List<QueryPlan> Plans { get; } = new();
+
+        public IReadOnlyList<QueryFinding> Analyze(QueryPlan plan, QueryExplainOptions options)
+        {
+            Plans.Add(plan);
+            return Array.Empty<QueryFinding>();
+        }
     }
 
     /// <summary>

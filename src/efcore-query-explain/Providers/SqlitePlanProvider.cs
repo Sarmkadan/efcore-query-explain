@@ -21,9 +21,7 @@ public sealed class SqlitePlanProvider : IQueryPlanProvider
 
         var connection = command.Connection ?? throw new InvalidOperationException("Command has no connection");
 
-        var sql = command.CommandText.Trim();
-        if (!sql.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase) &&
-            !sql.StartsWith("WITH", StringComparison.OrdinalIgnoreCase))
+        if (!SqlStatement.IsReadQuery(command.CommandText))
         {
             return null;
         }

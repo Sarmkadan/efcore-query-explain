@@ -114,7 +114,7 @@ builder.Services.AddDbContext<AppDbContext>(o => o
 
 ## Supported providers
 
-The provider is matched by the EF Core provider name (`DbContext.Database.ProviderName`). Only commands starting with `SELECT` are explained.
+The provider is matched by the EF Core provider name (`DbContext.Database.ProviderName`). Only read queries are explained: commands whose first keyword, after leading whitespace and SQL comments, is `SELECT` or `WITH`.
 
 | Provider invariant name | EXPLAIN mechanism | Rows | Cost | Index |
 | --- | --- | --- | --- | --- |

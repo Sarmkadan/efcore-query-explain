@@ -182,12 +182,11 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
     }
 
     /// <summary>
-    /// Returns <c>true</c> for SELECT statements; EXPLAIN itself and other commands are not captured,
-    /// which also keeps the interceptor from recursing into its own EXPLAIN commands.
+    /// Returns <c>true</c> for SELECT and WITH statements, including ones preceded by SQL comments; EXPLAIN itself and
+    /// other commands are not captured, which also keeps the interceptor from recursing into its own EXPLAIN commands.
     /// </summary>
     /// <param name="commandText">The SQL text of the command.</param>
-    private static bool IsExplainable(string commandText) =>
-        commandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase);
+    private static bool IsExplainable(string commandText) => SqlStatement.IsReadQuery(commandText);
 
     /// <summary>
     /// Returns <c>false</c> for commands without SQL text and for data-modifying or DDL statements,
