@@ -153,6 +153,7 @@ public class QueryExplainOptionsValidatorTests
             DetectNPlusOne = false,
             NPlusOneThreshold = 3,
             ScanRowThreshold = 250,
+            ReportScansWithoutEstimates = true,
             ExplainTimeout = TimeSpan.FromSeconds(10),
             Enabled = false,
         };
@@ -167,6 +168,7 @@ public class QueryExplainOptionsValidatorTests
         Assert.False(clone.DetectNPlusOne);
         Assert.Equal(3, clone.NPlusOneThreshold);
         Assert.Equal(250, clone.ScanRowThreshold);
+        Assert.True(clone.ReportScansWithoutEstimates);
         Assert.Equal(TimeSpan.FromSeconds(10), clone.ExplainTimeout);
         Assert.False(clone.Enabled);
     }

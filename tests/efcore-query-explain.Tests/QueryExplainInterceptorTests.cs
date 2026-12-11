@@ -169,6 +169,29 @@ public class QueryExplainInterceptorTests
     }
 
     [Fact]
+    public void ToList_UnindexedFilterWithReportScansWithoutEstimates_RaisesSizeUnknownWarning()
+    {
+        // Arrange
+        using var connection = OpenConnection();
+        var interceptor = CreateInterceptor(
+            o => o.ReportScansWithoutEstimates = true,
+            new SqlitePlanProvider());
+        var findings = CaptureFindings(interceptor);
+        using var ctx = CreateContext(connection, interceptor);
+        Seed(ctx);
+
+        // Act
+        ctx.Orders.Where(o => o.CustomerId == 1).ToList();
+
+        // Assert
+        var finding = Assert.Single(findings, f => f.Kind == FindingKind.MissingIndex);
+        Assert.Equal(FindingSeverity.Warning, finding.Severity);
+        Assert.Contains("size unknown", finding.Message);
+        Assert.NotNull(finding.SuggestedSql);
+        Assert.Contains("CustomerId", finding.SuggestedSql);
+    }
+
+    [Fact]
     public void ToList_TaggedQuery_CapturesPlan()
     {
         // Arrange

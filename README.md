@@ -61,6 +61,7 @@ Requires .NET 8 and EF Core 8.
 | `DetectNPlusOne` | `bool` | `true` | Enables N+1 detection: the same query shape with different parameters inside one `DbContext` scope. |
 | `NPlusOneThreshold` | `int` | `5` | Number of structurally identical queries in one `DbContext` scope after which an N+1 finding is raised. Must be at least `2`. |
 | `ScanRowThreshold` | `long` | `1000` | Estimated row count above which a sequential or full scan is reported as a missing-index candidate. Must not be negative. Has no effect on SQLite, which reports no estimates. |
+| `ReportScansWithoutEstimates` | `bool` | `false` | Also reports a sequential or full scan that has no row estimate (SQLite) as a warning that its size is unknown, when its WHERE clause names a column of that table. Such scans are never reported when `false`. |
 | `ExplainTimeout` | `TimeSpan` | `00:00:02` | Maximum time spent running EXPLAIN for one query. Must be greater than zero; values above 60 seconds fail validation. |
 | `Enabled` | `bool` | `true` | Master switch. When `false`, every command passes through untouched. |
 
@@ -77,6 +78,7 @@ Bind the options from the `QueryExplain` section:
     "DetectNPlusOne": true,
     "NPlusOneThreshold": 5,
     "ScanRowThreshold": 1000,
+    "ReportScansWithoutEstimates": false,
     "ExplainTimeout": "00:00:02"
   }
 }

@@ -42,6 +42,13 @@ public sealed class QueryExplainOptions
     public long ScanRowThreshold { get; set; } = 1000;
 
     /// <summary>
+    /// Gets or sets whether a sequential/full scan with no row estimate is still reported as a missing-index
+    /// candidate, as a warning that its size is unknown. The scan is reported only when its WHERE clause names
+    /// a column of that table. Useful for SQLite, whose plans carry no estimates. Defaults to <c>false</c>.
+    /// </summary>
+    public bool ReportScansWithoutEstimates { get; set; }
+
+    /// <summary>
     /// Gets or sets the maximum time spent running EXPLAIN for a single query.
     /// Defaults to 2 seconds.
     /// </summary>

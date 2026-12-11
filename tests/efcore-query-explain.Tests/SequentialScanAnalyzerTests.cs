@@ -196,6 +196,87 @@ public class SequentialScanAnalyzerTests
         Assert.Contains("CustomerId", finding.SuggestedSql);
     }
 
+    [Fact]
+    public void Analyze_NoEstimateByDefault_ReturnsNothing()
+    {
+        // Arrange
+        var analyzer = new SequentialScanAnalyzer();
+        var plan = CreatePlan(Node("SCAN", "Orders", index: null, rows: null, children: []));
+
+        // Act
+        var findings = analyzer.Analyze(plan, new QueryExplainOptions());
+
+        // Assert
+        Assert.Empty(findings);
+    }
+
+    [Fact]
+    public void Analyze_NoEstimateWithFilteredColumnAndOptionOn_ReturnsSizeUnknownWarning()
+    {
+        // Arrange
+        var analyzer = new SequentialScanAnalyzer();
+        var plan = CreatePlan(Node("SCAN", "Orders", index: null, rows: null, children: []));
+
+        // Act
+        var findings = analyzer.Analyze(plan, new QueryExplainOptions { ReportScansWithoutEstimates = true });
+
+        // Assert
+        var finding = Assert.Single(findings);
+        Assert.Equal(FindingKind.MissingIndex, finding.Kind);
+        Assert.Equal(FindingSeverity.Warning, finding.Severity);
+        Assert.Contains("size unknown", finding.Message);
+        Assert.Contains("\"Orders\"", finding.Message);
+        Assert.NotNull(finding.SuggestedSql);
+        Assert.Contains("CustomerId", finding.SuggestedSql);
+    }
+
+    [Fact]
+    public void Analyze_NoEstimateWithoutFilterOnTable_ReturnsNothing()
+    {
+        // Arrange
+        var analyzer = new SequentialScanAnalyzer();
+        // The WHERE clause filters "o" (Orders), so a scan of Customers has no WHERE column to suggest.
+        var plan = CreatePlan(Node("SCAN", "Customers", index: null, rows: null, children: []));
+
+        // Act
+        var findings = analyzer.Analyze(plan, new QueryExplainOptions { ReportScansWithoutEstimates = true });
+
+        // Assert
+        Assert.Empty(findings);
+    }
+
+    [Fact]
+    public void Analyze_EstimateBelowThresholdAndOptionOn_ReturnsNothing()
+    {
+        // Arrange
+        var analyzer = new SequentialScanAnalyzer();
+        var plan = CreatePlan(SeqScan("Orders", rows: 500));
+
+        // Act
+        var findings = analyzer.Analyze(
+            plan,
+            new QueryExplainOptions { ScanRowThreshold = 1000, ReportScansWithoutEstimates = true });
+
+        // Assert
+        Assert.Empty(findings);
+    }
+
+    [Fact]
+    public void Analyze_NoEstimateAndSuggestIndexesDisabled_ReturnsNothing()
+    {
+        // Arrange
+        var analyzer = new SequentialScanAnalyzer();
+        var plan = CreatePlan(Node("SCAN", "Orders", index: null, rows: null, children: []));
+
+        // Act
+        var findings = analyzer.Analyze(
+            plan,
+            new QueryExplainOptions { SuggestIndexes = false, ReportScansWithoutEstimates = true });
+
+        // Assert
+        Assert.Empty(findings);
+    }
+
     private static QueryPlan CreatePlan(params PlanNode[] nodes) =>
         new(
             CommandText: Sql,
