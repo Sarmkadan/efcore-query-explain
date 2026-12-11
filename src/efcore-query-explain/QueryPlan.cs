@@ -24,10 +24,12 @@ public sealed record QueryPlan(
 /// <param name="EstimatedRows">The planner's estimated row count, if reported.</param>
 /// <param name="EstimatedCost">The planner's estimated cost, if reported.</param>
 /// <param name="Children">Child nodes.</param>
+/// <param name="Schema">The schema that owns <paramref name="Table"/>, or <c>null</c> when the provider does not report one.</param>
 public sealed record PlanNode(
     string Operation,
     string? Table,
     string? Index,
     long? EstimatedRows,
     double? EstimatedCost,
-    IReadOnlyList<PlanNode> Children);
+    IReadOnlyList<PlanNode> Children,
+    string? Schema = null);

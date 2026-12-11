@@ -34,7 +34,7 @@ public sealed class SequentialScanAnalyzer : IQueryAnalyzer
 
             var message = $"{node.Operation} on \"{node.Table}\" (est. {rows} rows)";
 
-            var suggestedSql = IndexSuggestionBuilder.Build(plan.CommandText, node.Table, plan.Provider);
+            var suggestedSql = IndexSuggestionBuilder.Build(plan.CommandText, node.Table, node.Schema, plan.Provider);
 
             findings.Add(new QueryFinding(
                 FindingKind.MissingIndex,

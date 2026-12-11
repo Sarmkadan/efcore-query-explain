@@ -48,7 +48,8 @@ public static class SqlServerPlanParser
             Index: StripBrackets((string?)obj?.Attribute("Index")),
             EstimatedRows: ParseDouble(relOp.Attribute("EstimateRows")) is { } rows ? (long)Math.Round(rows) : null,
             EstimatedCost: ParseDouble(relOp.Attribute("EstimatedTotalSubtreeCost")),
-            Children: NestedRelOps(relOp).Select(MapNode).ToList());
+            Children: NestedRelOps(relOp).Select(MapNode).ToList(),
+            Schema: StripBrackets((string?)obj?.Attribute("Schema")));
     }
 
     /// <summary>

@@ -57,7 +57,8 @@ public static class PostgresPlanParser
             Index: GetString(plan, "Index Name"),
             EstimatedRows: plan.TryGetProperty("Plan Rows", out var rows) && rows.TryGetInt64(out var r) ? r : null,
             EstimatedCost: plan.TryGetProperty("Total Cost", out var cost) && cost.TryGetDouble(out var c) ? c : null,
-            Children: children);
+            Children: children,
+            Schema: GetString(plan, "Schema"));
     }
 
     private static string? GetString(JsonElement element, string propertyName) =>
