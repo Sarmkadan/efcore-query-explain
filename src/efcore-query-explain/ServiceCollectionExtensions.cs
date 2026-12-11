@@ -59,6 +59,25 @@ public static class QueryExplainServiceCollectionExtensions
     }
 
     /// <summary>
+    /// Opts in to validating <see cref="QueryExplainOptions"/> when the host starts, rather than on first resolution.
+    /// Call it after <see cref="AddQueryExplain(IServiceCollection, Action{QueryExplainOptions}?)"/> or
+    /// <see cref="AddQueryExplain(IServiceCollection, Microsoft.Extensions.Configuration.IConfiguration)"/>.
+    /// </summary>
+    /// <param name="services">The service collection to add to.</param>
+    /// <returns>The same service collection, for chaining.</returns>
+    /// <exception cref="OptionsValidationException">
+    /// Thrown by the host during startup when the bound options are invalid. Its <c>Failures</c> lists each problem.
+    /// </exception>
+    public static IServiceCollection ValidateQueryExplainOnStart(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddOptions<QueryExplainOptions>().ValidateOnStart();
+
+        return services;
+    }
+
+    /// <summary>
     /// Adds options validation and the plan providers, analyzers, N+1 detector and interceptor.
     /// Existing registrations are kept.
     /// </summary>
@@ -66,9 +85,9 @@ public static class QueryExplainServiceCollectionExtensions
     /// <returns>The same service collection, for chaining.</returns>
     private static IServiceCollection AddQueryExplainCore(this IServiceCollection services)
     {
-        services
-            .AddOptions<QueryExplainOptions>()
-            .Validate(o => QueryExplainOptionsValidator.GetErrors(o).Count == 0, "Invalid QueryExplainOptions");
+        services.AddOptions<QueryExplainOptions>();
+
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<QueryExplainOptions>, QueryExplainOptionsValidateOptions>());
 
         services.TryAddEnumerable(new[]
         {

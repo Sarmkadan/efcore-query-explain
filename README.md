@@ -98,6 +98,14 @@ builder.Services.AddDbContext<AppDbContext>((sp, o) => o
     .UseQueryExplain(sp.GetRequiredService<QueryExplainInterceptor>()));
 ```
 
+Invalid values are reported with one failure per problem, for example `NPlusOneThreshold must be at least 2`. By default they surface the first time `IOptions<QueryExplainOptions>.Value` is read. To fail at host startup instead, call `ValidateQueryExplainOnStart()` after `AddQueryExplain`:
+
+```csharp
+builder.Services
+    .AddQueryExplain(builder.Configuration.GetSection("QueryExplain"))
+    .ValidateQueryExplainOnStart();
+```
+
 ### Without dependency injection
 
 `UseQueryExplain` also accepts a configuration lambda. It builds the interceptor from the defaults and the values set in the lambda:

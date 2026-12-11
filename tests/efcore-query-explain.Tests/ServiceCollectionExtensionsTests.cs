@@ -1,4 +1,5 @@
 using EfCore.QueryExplain.Providers;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -69,6 +70,33 @@ public class ServiceCollectionExtensionsTests
             () => provider.GetRequiredService<IOptions<QueryExplainOptions>>().Value);
 
         // Assert
-        Assert.Contains("Invalid QueryExplainOptions", exception.Failures);
+        Assert.Contains("NPlusOneThreshold must be at least 2", exception.Failures);
+    }
+
+    [Fact]
+    public void AddQueryExplain_InvalidConfigSection_FailuresContainEachSpecificMessage()
+    {
+        // Arrange
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["NPlusOneThreshold"] = "1",
+                ["ExplainTimeout"] = "00:00:00",
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddQueryExplain(configuration);
+        using var provider = services.BuildServiceProvider();
+
+        // Act
+        var exception = Assert.Throws<OptionsValidationException>(
+            () => provider.GetRequiredService<IOptions<QueryExplainOptions>>().Value);
+
+        // Assert
+        Assert.Contains("NPlusOneThreshold must be at least 2", exception.Failures);
+        Assert.Contains("ExplainTimeout must be greater than zero", exception.Failures);
+        Assert.DoesNotContain("Invalid QueryExplainOptions", exception.Failures);
     }
 }
