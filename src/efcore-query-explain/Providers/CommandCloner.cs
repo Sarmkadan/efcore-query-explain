@@ -13,14 +13,19 @@ internal static class CommandCloner
     /// <param name="source">The intercepted command to copy connection, transaction and parameters from. It is not modified.</param>
     /// <param name="newText">The SQL text for the new command.</param>
     /// <returns>A new command the caller must dispose.</returns>
+    /// <exception cref="InvalidOperationException">The source command has no connection.</exception>
     internal static DbCommand CloneWithText(DbCommand source, string newText)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(newText);
 
-        var clone = source.Connection!.CreateCommand();
+        var connection = source.Connection
+            ?? throw new InvalidOperationException("The source command has no connection to clone the EXPLAIN command on.");
+
+        var clone = connection.CreateCommand();
         clone.Transaction = source.Transaction;
         clone.CommandText = newText;
+        clone.CommandTimeout = source.CommandTimeout;
 
         foreach (DbParameter parameter in source.Parameters)
         {
@@ -30,6 +35,9 @@ internal static class CommandCloner
             copy.DbType = parameter.DbType;
             copy.Direction = parameter.Direction;
             copy.Size = parameter.Size;
+            copy.IsNullable = parameter.IsNullable;
+            copy.Precision = parameter.Precision;
+            copy.Scale = parameter.Scale;
             clone.Parameters.Add(copy);
         }
 
