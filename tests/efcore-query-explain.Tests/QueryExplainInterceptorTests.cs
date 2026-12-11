@@ -2,6 +2,10 @@ using System.Data.Common;
 using EfCore.QueryExplain.Providers;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.Memory;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace EfCore.QueryExplain.Tests;
@@ -211,6 +215,78 @@ public class QueryExplainInterceptorTests
         var findings = new List<QueryFinding>();
         interceptor.FindingReported += (_, finding) => findings.Add(finding);
         return findings;
+    }
+
+    [Fact]
+    public void ToList_EnabledFlippedToFalseByReload_RaisesNoFindingForNextQuery()
+    {
+        // Arrange
+        using var connection = OpenConnection();
+        var configuration = BuildConfiguration(enabled: "true", nPlusOneThreshold: "3");
+        using var services = BuildServices(configuration);
+        var interceptor = services.GetRequiredService<QueryExplainInterceptor>();
+        var findings = CaptureFindings(interceptor);
+        using var ctx = CreateContext(connection, interceptor);
+        Seed(ctx);
+        ctx.Orders.Where(o => o.CustomerId == 1).ToList();
+        ctx.Orders.Where(o => o.CustomerId == 2).ToList();
+        SetAndReload(configuration, "QueryExplain:Enabled", "false");
+
+        // Act
+        ctx.Orders.Where(o => o.CustomerId == 3).ToList();
+
+        // Assert
+        Assert.Empty(findings);
+    }
+
+    [Fact]
+    public void ToList_InvalidReloadedValue_KeepsLastValidOptionsAndDoesNotThrow()
+    {
+        // Arrange
+        using var connection = OpenConnection();
+        var configuration = BuildConfiguration(enabled: "true", nPlusOneThreshold: "3");
+        using var services = BuildServices(configuration);
+        var interceptor = services.GetRequiredService<QueryExplainInterceptor>();
+        var findings = CaptureFindings(interceptor);
+        using var ctx = CreateContext(connection, interceptor);
+        Seed(ctx);
+        // The options change callback rethrows the validation failure to the Reload() caller; the query path must not depend on it.
+        var reloadException = Record.Exception(() => SetAndReload(configuration, "QueryExplain:NPlusOneThreshold", "1"));
+        Assert.NotNull(reloadException);
+
+        // Act
+        var orders = new List<Order>();
+        foreach (var customerId in new[] { 1, 2, 3 })
+        {
+            orders.AddRange(ctx.Orders.Where(o => o.CustomerId == customerId).ToList());
+        }
+
+        // Assert
+        Assert.Equal(3, orders.Count);
+        Assert.Single(findings, f => f.Kind == FindingKind.NPlusOne);
+    }
+
+    private static IConfigurationRoot BuildConfiguration(string enabled, string nPlusOneThreshold) =>
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["QueryExplain:Enabled"] = enabled,
+                ["QueryExplain:NPlusOneThreshold"] = nPlusOneThreshold,
+            })
+            .Build();
+
+    private static ServiceProvider BuildServices(IConfigurationRoot configuration)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddQueryExplain(configuration.GetSection(QueryExplainOptions.SectionName));
+        return services.BuildServiceProvider();
+    }
+
+    private static void SetAndReload(IConfigurationRoot configuration, string key, string value)
+    {
+        configuration.Providers.OfType<MemoryConfigurationProvider>().Single().Set(key, value);
+        configuration.Reload();
     }
 
     private static SqliteConnection OpenConnection()

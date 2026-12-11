@@ -105,7 +105,7 @@ public static class QueryExplainServiceCollectionExtensions
         services.TryAddSingleton<INPlusOneDetector, NPlusOneDetector>();
 
         services.TryAddSingleton<QueryExplainInterceptor>(sp => new QueryExplainInterceptor(
-            sp.GetRequiredService<IOptions<QueryExplainOptions>>().Value,
+            sp.GetRequiredService<IOptionsMonitor<QueryExplainOptions>>(),
             sp.GetServices<IQueryPlanProvider>(),
             sp.GetServices<IQueryAnalyzer>(),
             sp.GetRequiredService<INPlusOneDetector>(),

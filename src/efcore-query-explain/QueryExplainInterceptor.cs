@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace EfCore.QueryExplain;
 
@@ -21,7 +22,9 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
         "INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP",
     };
 
-    private readonly QueryExplainOptions _options;
+    private readonly IOptionsMonitor<QueryExplainOptions>? _optionsMonitor;
+    private volatile QueryExplainOptions _lastValidOptions;
+    private volatile bool _optionsReloadFailed;
     private readonly IReadOnlyList<IQueryPlanProvider> _planProviders;
     private readonly IReadOnlyList<IQueryAnalyzer> _analyzers;
     private readonly INPlusOneDetector _nPlusOneDetector;
@@ -43,7 +46,32 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
         INPlusOneDetector nPlusOneDetector,
         ILogger<QueryExplainInterceptor> logger)
     {
-        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _lastValidOptions = options ?? throw new ArgumentNullException(nameof(options));
+        _planProviders = planProviders?.ToList() ?? throw new ArgumentNullException(nameof(planProviders));
+        _analyzers = analyzers?.ToList() ?? throw new ArgumentNullException(nameof(analyzers));
+        _nPlusOneDetector = nPlusOneDetector ?? throw new ArgumentNullException(nameof(nPlusOneDetector));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="QueryExplainInterceptor"/> class that reads its options from
+    /// <paramref name="optionsMonitor"/> before each command, so configuration reloads apply to the next query.
+    /// </summary>
+    /// <param name="optionsMonitor">Source of the options; its <c>CurrentValue</c> is read on every command.</param>
+    /// <param name="planProviders">Provider-specific EXPLAIN implementations; the one matching the active provider is used.</param>
+    /// <param name="analyzers">Plan analyzers to run on each captured plan.</param>
+    /// <param name="nPlusOneDetector">Cross-query N+1 detector.</param>
+    /// <param name="logger">Logger used to surface findings and rejected reloads.</param>
+    /// <exception cref="OptionsValidationException">Thrown when the initial options value is invalid.</exception>
+    internal QueryExplainInterceptor(
+        IOptionsMonitor<QueryExplainOptions> optionsMonitor,
+        IEnumerable<IQueryPlanProvider> planProviders,
+        IEnumerable<IQueryAnalyzer> analyzers,
+        INPlusOneDetector nPlusOneDetector,
+        ILogger<QueryExplainInterceptor> logger)
+    {
+        _optionsMonitor = optionsMonitor ?? throw new ArgumentNullException(nameof(optionsMonitor));
+        _lastValidOptions = optionsMonitor.CurrentValue;
         _planProviders = planProviders?.ToList() ?? throw new ArgumentNullException(nameof(planProviders));
         _analyzers = analyzers?.ToList() ?? throw new ArgumentNullException(nameof(analyzers));
         _nPlusOneDetector = nPlusOneDetector ?? throw new ArgumentNullException(nameof(nPlusOneDetector));
@@ -69,7 +97,7 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
         CommandEventData eventData,
         InterceptionResult<DbDataReader> result)
     {
-        if (!_options.Enabled || result.HasResult || !ShouldAnalyze(command))
+        if (!CurrentOptions().Enabled || result.HasResult || !ShouldAnalyze(command))
         {
             return result;
         }
@@ -93,7 +121,7 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
         InterceptionResult<DbDataReader> result,
         CancellationToken cancellationToken = default)
     {
-        if (!_options.Enabled || result.HasResult || !ShouldAnalyze(command))
+        if (!CurrentOptions().Enabled || result.HasResult || !ShouldAnalyze(command))
         {
             return result;
         }
@@ -126,7 +154,8 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
         CommandEventData eventData,
         CancellationToken cancellationToken = default)
     {
-        if (!_options.Enabled)
+        var options = CurrentOptions();
+        if (!options.Enabled)
         {
             return Array.Empty<QueryFinding>();
         }
@@ -134,16 +163,16 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
         var findings = new List<QueryFinding>();
         var providerName = eventData.Context?.Database.ProviderName;
 
-        if (_options.DetectNPlusOne && eventData.Context != null)
+        if (options.DetectNPlusOne && eventData.Context != null)
         {
-            var nPlusOne = _nPlusOneDetector.Record(GetNPlusOneKey(eventData.Context), command.CommandText, _options);
+            var nPlusOne = _nPlusOneDetector.Record(GetNPlusOneKey(eventData.Context), command.CommandText, options);
             if (nPlusOne != null)
             {
                 findings.Add(nPlusOne);
             }
         }
 
-        if (_options.CapturePlans && providerName != null && IsExplainable(command.CommandText))
+        if (options.CapturePlans && providerName != null && IsExplainable(command.CommandText))
         {
             var planProvider = _planProviders.FirstOrDefault(p =>
                 string.Equals(p.ProviderName, providerName, StringComparison.OrdinalIgnoreCase));
@@ -151,7 +180,7 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
             if (planProvider != null)
             {
                 using var explainCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                explainCts.CancelAfter(_options.ExplainTimeout);
+                explainCts.CancelAfter(options.ExplainTimeout);
 
                 QueryPlan? plan = null;
                 try
@@ -164,7 +193,7 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
                 }
                 catch (OperationCanceledException)
                 {
-                    _logger.LogDebug("EXPLAIN timed out after {Timeout}", _options.ExplainTimeout);
+                    _logger.LogDebug("EXPLAIN timed out after {Timeout}", options.ExplainTimeout);
                 }
                 catch (DbException ex)
                 {
@@ -181,7 +210,7 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
                     {
                         try
                         {
-                            findings.AddRange(analyzer.Analyze(plan, _options));
+                            findings.AddRange(analyzer.Analyze(plan, options));
                         }
                         catch (Exception ex)
                         {
@@ -198,6 +227,34 @@ public sealed class QueryExplainInterceptor : DbCommandInterceptor
         }
 
         return findings;
+    }
+
+    /// <summary>
+    /// Returns the options for the next command. If the monitor's current value is invalid, the last valid snapshot
+    /// is returned and a warning is logged once until the options become valid again.
+    /// </summary>
+    private QueryExplainOptions CurrentOptions()
+    {
+        if (_optionsMonitor is null)
+        {
+            return _lastValidOptions;
+        }
+
+        try
+        {
+            _lastValidOptions = _optionsMonitor.CurrentValue;
+            _optionsReloadFailed = false;
+        }
+        catch (Exception ex)
+        {
+            if (!_optionsReloadFailed)
+            {
+                _optionsReloadFailed = true;
+                _logger.LogWarning(ex, "Reloaded QueryExplain options are invalid; keeping the last valid values");
+            }
+        }
+
+        return _lastValidOptions;
     }
 
     /// <summary>
