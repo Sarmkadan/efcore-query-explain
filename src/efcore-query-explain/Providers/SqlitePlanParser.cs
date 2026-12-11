@@ -17,12 +17,12 @@ public static class SqlitePlanParser
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex ScanRegex = new(
-        @"^SCAN\s+(?:TABLE\s+)?(?<table>\S+)(?:\s+AS\s+\S+)?" +
+        @"^SCAN\s+(?:TABLE\s+)?(?<table>""(?:[^""]|"""")*""|\S+)(?:\s+AS\s+\S+)?" +
         @"(?:\s+USING\s+(?:COVERING\s+)?INDEX\s+(?<index>[^\s(]+)|\s+USING\s+INTEGER\s+PRIMARY\s+KEY)?",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex SearchRegex = new(
-        @"^SEARCH\s+(?:TABLE\s+)?(?<table>\S+)(?:\s+AS\s+\S+)?" +
+        @"^SEARCH\s+(?:TABLE\s+)?(?<table>""(?:[^""]|"""")*""|\S+)(?:\s+AS\s+\S+)?" +
         @"(?:\s+USING\s+(?:AUTOMATIC\s+)?(?:COVERING\s+)?INDEX\s+(?<index>[^\s(]+)|\s+USING\s+INTEGER\s+PRIMARY\s+KEY)?",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -56,7 +56,7 @@ public static class SqlitePlanParser
     /// <summary>
     /// Builds plan trees from <c>EXPLAIN QUERY PLAN</c> rows.
     /// </summary>
-    /// <param name="rows">Rows as <c>(Id, Parent, Detail)</c>. Rows with parent <c>0</c> (or an unknown parent) are roots.</param>
+    /// <param name="rows">Rows as <c>(Id, Parent, Detail)</c>. Rows with parent <c>0</c> (or an unknown parent) are roots; rows that only sit on a parent cycle are promoted to roots so none are dropped.</param>
     /// <returns>The root nodes of the plan, ordered by id.</returns>
     public static IReadOnlyList<PlanNode> Parse(IReadOnlyList<(long Id, long Parent, string Detail)> rows)
     {
@@ -67,9 +67,48 @@ public static class SqlitePlanParser
 
         var roots = rows
             .Where(r => r.Parent == 0 || !ids.Contains(r.Parent))
-            .OrderBy(r => r.Id);
+            .ToList();
 
-        return roots.Select(r => MapNode(r, childrenByParent, [])).ToList();
+        // Rows that no root reaches sit on a parent cycle. Promote the lowest-id one to a root so the
+        // cycle is reported instead of being dropped.
+        var reached = new HashSet<long>();
+        foreach (var root in roots)
+        {
+            MarkReached(root, childrenByParent, reached);
+        }
+
+        foreach (var row in rows.OrderBy(r => r.Id))
+        {
+            if (!reached.Contains(row.Id))
+            {
+                roots.Add(row);
+                MarkReached(row, childrenByParent, reached);
+            }
+        }
+
+        return roots
+            .OrderBy(r => r.Id)
+            .Select(r => MapNode(r, childrenByParent, []))
+            .ToList();
+    }
+
+    private static void MarkReached(
+        (long Id, long Parent, string Detail) row,
+        IReadOnlyDictionary<long, List<(long Id, long Parent, string Detail)>> childrenByParent,
+        HashSet<long> reached)
+    {
+        if (!reached.Add(row.Id))
+        {
+            return;
+        }
+
+        if (childrenByParent.TryGetValue(row.Id, out var childRows))
+        {
+            foreach (var child in childRows)
+            {
+                MarkReached(child, childrenByParent, reached);
+            }
+        }
     }
 
     private static PlanNode MapNode(
@@ -106,18 +145,26 @@ public static class SqlitePlanParser
         var scan = ScanRegex.Match(detail);
         if (scan.Success)
         {
-            return ("SCAN", scan.Groups["table"].Value, IndexOf(scan, detail));
+            return ("SCAN", Unquote(scan.Groups["table"].Value), IndexOf(scan, detail));
         }
 
         var search = SearchRegex.Match(detail);
         if (search.Success)
         {
-            return ("SEARCH", search.Groups["table"].Value, IndexOf(search, detail));
+            return ("SEARCH", Unquote(search.Groups["table"].Value), IndexOf(search, detail));
         }
 
         // Non-table operations (e.g. "USE TEMP B-TREE FOR ORDER BY") keep the full detail text.
         return (detail, null, null);
     }
+
+    /// <summary>
+    /// Removes the quotes around a double-quoted identifier and un-doubles embedded quotes.
+    /// </summary>
+    private static string Unquote(string identifier) =>
+        identifier.Length >= 2 && identifier[0] == '"'
+            ? identifier[1..^1].Replace("\"\"", "\"", StringComparison.Ordinal)
+            : identifier;
 
     private static string? IndexOf(Match match, string detail)
     {
